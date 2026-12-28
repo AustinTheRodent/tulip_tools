@@ -23,7 +23,8 @@ File list syntax:
   -f <list.f>        include another file list
   -setarg <arg>      add <arg> to every source that follows, including those in
                      nested lists, until a matching -endarg
-  -endarg <arg>      stop adding <arg>
+  -endarg [<arg>]    stop adding <arg>, or the most recent -setarg if no <arg>
+                     is given
   # comment          ignored, also at the end of a line
 
 Example:
@@ -62,7 +63,14 @@ def read_flist(flist_dict, fname, global_vars=None, set_args = []):
       elif line_args[0] == "-setarg":
         set_args.append(line_args[1])
       elif line_args[0] == "-endarg":
-        set_args.remove(line_args[1])
+        # stop if there is no open -setarg for this -endarg to close
+        if len(set_args) == 0 or (len(line_args) > 1 and line_args[1] not in set_args):
+          print("Error: \"%s\" has no matching -setarg in %s" % (line, fname), file=sys.stderr)
+          sys.exit(1)
+        if len(line_args) == 1:
+          set_args.pop()
+        else:
+          set_args.remove(line_args[1])
       else:
         # source file: its own args come first, then any active -setarg args
         flist_dict["SOURCES"][line_args[0]] = {"args" : []}
