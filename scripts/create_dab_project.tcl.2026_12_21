@@ -1,0 +1,339 @@
+################################################################################
+# create_dab_project.tcl
+#
+# Creates the tulip audio project for the dab_4_0_5 K26 carrier in Vivado 2025.x.
+# Built from tulip_dsp2.tcl (the old KR260 project script) with the old
+# KR260 parts removed.
+#
+# Usage (batch):
+#   vivado -mode batch -source create_dab_project.tcl -tclargs \
+#       --hdl_root /path/to/tulip  [--hdl_list hdl_list.txt] \
+#       [--bd_tcl my_bd.tcl]  [--bd_name my_bd]  [--xdc pins.xdc ...] \
+#       [--proj_dir ./build]  [--proj_name dab_tulip]
+#
+# Usage (GUI Tcl console):
+#   set argv {--hdl_root /path/to/tulip --hdl_list hdl_list.txt}; set argc 4
+#   source /path/to/create_dab_project.tcl
+#
+# --hdl_root is the folder that contains tulip_ip_repo/ and testbenches/.
+# --hdl_list is the output of read_flist.py ("<file> [arg ...]" per line):
+#     python read_flist.py top_files.f -D TULIP=... -o hdl_list.txt
+#   Relative paths in it are taken relative to --hdl_root. The first arg is
+#   used as the file's library; with no args (or "None") the file keeps
+#   Vivado's default (xil_defaultlib). Further args are read but not used yet.
+#   Without --hdl_list the built-in rtl_files list below is used.
+# --bd_tcl is the script that recreates the block design (e.g. from
+#   write_bd_tcl). Default: dab_bd.tcl next to this script. The block design
+#   it creates is found automatically; if it creates more than one, pick the
+#   one to wrap and use as top with --bd_name (the .bd name without .bd).
+# --xdc is a constraints file to add; repeat it for several files (they are
+#   added in the order given). Default: dab_4_0_5_pinout.xdc next to this
+#   script. Any --xdc replaces the default.
+################################################################################
+
+set script_dir [file dirname [file normalize [info script]]]
+
+set hdl_root  ""
+set hdl_list  ""
+set bd_tcl    [file join $script_dir dab_bd.tcl]
+set bd_name   ""
+set xdc_files {}
+set proj_dir  [pwd]
+set proj_name "dab_tulip"
+set part      "xck26-sfvc784-2LV-c"
+
+if {[info exists argv]} {
+  for {set i 0} {$i < [llength $argv]} {incr i} {
+    switch -- [lindex $argv $i] {
+      "--hdl_root"  { incr i; set hdl_root  [file normalize [lindex $argv $i]] }
+      "--hdl_list"  { incr i; set hdl_list  [file normalize [lindex $argv $i]] }
+      "--bd_tcl"    { incr i; set bd_tcl    [file normalize [lindex $argv $i]] }
+      "--bd_name"   { incr i; set bd_name   [file rootname [file tail [lindex $argv $i]]] }
+      "--xdc"       { incr i; lappend xdc_files [file normalize [lindex $argv $i]] }
+      "--proj_dir"  { incr i; set proj_dir  [file normalize [lindex $argv $i]] }
+      "--proj_name" { incr i; set proj_name [lindex $argv $i] }
+      default       { error "Unknown option '[lindex $argv $i]'" }
+    }
+  }
+}
+if {$hdl_root eq ""} {
+  error "Pass --hdl_root /path/to/tulip (the folder that contains tulip_ip_repo/)"
+}
+if {![llength $xdc_files]} {
+  set xdc_files [list [file join $script_dir dab_4_0_5_pinout.xdc]]
+}
+if {![string match "2025*" [version -short]]} {
+  puts "WARNING: written for Vivado 2025.x, running in [version -short]"
+}
+
+################################################################################
+# Reading the HDL list
+################################################################################
+
+# Files Vivado generates for a project (block design outputs, IP, runs). These
+# are recreated by this script, so they are skipped if the list contains them.
+proc is_generated {f} {
+  return [regexp {\.(gen|srcs|ip_user_files|cache|runs|sim)/} $f]
+}
+
+# Read "<file> [arg ...]" lines (read_flist.py output). Returns a list of
+# {file library extra_args} triples, in file order, with duplicates removed.
+# The first arg is the library ("" when there are no args, or "None");
+# extra_args holds any args after it. Comments (# or //) and blank lines are
+# ignored.
+proc read_hdl_list {list_file hdl_root} {
+  if {[catch {open $list_file r} fp]} {
+    error "Cannot open HDL list '$list_file': $fp"
+  }
+  set entries {}
+  set seen [dict create]
+  set lineno 0
+  while {[gets $fp line] >= 0} {
+    incr lineno
+    regsub {\s*(#|//).*$} $line {} line
+    set toks [regexp -all -inline {\S+} $line]
+    if {![llength $toks]} continue
+    set f     [lindex $toks 0]
+    set lib   [lindex $toks 1]
+    set extra [lrange $toks 2 end]
+    if {$lib eq "None"} { set lib "" }
+    if {[file pathtype $f] ne "absolute"} { set f [file join $hdl_root $f] }
+    set f [file normalize $f]
+    if {[is_generated $f]} {
+      puts "WARNING: $list_file:$lineno: Vivado-generated file skipped: $f"
+      continue
+    }
+    if {[dict exists $seen $f]} continue
+    dict set seen $f 1
+    lappend entries [list $f $lib $extra]
+  }
+  close $fp
+
+  # One summary line instead of a warning per file
+  set n_extra 0
+  foreach e $entries { if {[llength [lindex $e 2]]} { incr n_extra } }
+  if {$n_extra} {
+    puts "NOTE: $n_extra file(s) in $list_file have args after the library; those are not used yet"
+  }
+  return $entries
+}
+
+################################################################################
+# HDL sources
+################################################################################
+
+# Built-in list, used only when --hdl_list is not given: the synthesis compile
+# order of the working KR260 project (kr260_sources_report.txt), relative to
+# --hdl_root
+set rtl_files {
+  tulip_ip_repo/axis_buffer_v2/axis_buffer.vhd
+  tulip_ip_repo/sync_fifo_v1/dual_port_ram.vhd
+  tulip_ip_repo/sync_fifo_v1/sync_fifo.vhd
+  tulip_ip_repo/sync_fifo_v1/axis_sync_fifo.vhd
+  tulip_ip_repo/tulip_sw_dsp_loopback/axil_reg_file_v3/sw_dsp_reg_file.vhd
+  tulip_ip_repo/tulip_sw_dsp_loopback/tulip_sw_dsp_loopback.vhd
+  tulip_ip_repo/i2s_v1/tulip_i2s_to_parallel.vhd
+  tulip_ip_repo/mcp3221_i2c_v1_0/mcp3221_i2c_core.sv
+  tulip_ip_repo/mcp3221_i2c_v1_0/axil_reg_file_v4/mcp3221_reg_file.vhd
+  tulip_ip_repo/mcp3221_i2c_v1_0/mcp3221_i2c.vhd
+  tulip_ip_repo/tulip_axi_dma/axi_dma_single_burst.vhd
+  tulip_ip_repo/tulip_axi_dma/axi_dma.vhd
+  tulip_ip_repo/dwidth_converter_v2/symbol_decomp.vhd
+  tulip_ip_repo/dwidth_converter_v2/symbol_expander.vhd
+  tulip_ip_repo/tulip_axi_dma/axil_reg_file_v3/tulip_axi_dma_reg_file.vhd
+  tulip_ip_repo/tulip_axi_dma/tulip_axi_dma.vhd
+  tulip_ip_repo/spi_master_v1/spi_master.vhd
+  tulip_ip_repo/waveshare_lcd_controller/axil_reg_file_v5/waveshare_lcd_reg_file.vhd
+  tulip_ip_repo/waveshare_lcd_controller/waveshare_lcd_controller.vhd
+  tulip_ip_repo/debounce_input/debounce_input.sv
+  tulip_ip_repo/debounce_input/debounce_input_wraper.vhd
+  tulip_ip_repo/tulip_button_interface/debounce_button.sv
+  tulip_ip_repo/tulip_button_interface/axil_reg_file_v5/button_iface.vhd
+  tulip_ip_repo/tulip_button_interface/tulip_button_interface.vhd
+  tulip_ip_repo/chorus_effect_v01/chorus_effect.sv
+  tulip_ip_repo/vibrato_v01/complex_multiply.sv
+  tulip_ip_repo/configurable_fir_v02/configurable_fir.sv
+  tulip_ip_repo/vibrato_v01/cyclic_chirp.sv
+  tulip_ip_repo/dds_taylor/dds_taylor.sv
+  tulip_ip_repo/tulip_dsp_v01/decimate.sv
+  tulip_ip_repo/tulip_dsp_v01/downsample_8x_tiny_fir.sv
+  tulip_ip_repo/tulip_dsp_v01/fir_taps_2x_brom.sv
+  tulip_ip_repo/tulip_dsp_v01/fir_taps_4x_brom.sv
+  tulip_ip_repo/tulip_dsp_v01/gain_stage.sv
+  tulip_ip_repo/vibrato_v01/half_band_brom.sv
+  tulip_ip_repo/interpolating_lut_v01/interpolating_lut.sv
+  tulip_ip_repo/interpolating_lut_v01/interpolating_lut_wrapper.sv
+  tulip_ip_repo/vibrato_v01/modulate_neg_pi_div2.sv
+  tulip_ip_repo/vibrato_v01/modulate_pi_div2.sv
+  tulip_ip_repo/pitch_shifter_v01/pitch_shifter_multiwin.sv
+  tulip_ip_repo/pitch_shifter_v01/pitch_shifter_variable.sv
+  tulip_ip_repo/tulip_dsp_v01/reverb_wrapper.sv
+  tulip_ip_repo/tulip_dsp_v01/reverb_wrapper_buff.sv
+  tulip_ip_repo/sine_taylor_v01/sine_taylor.sv
+  tulip_ip_repo/vibrato_v01/slow_add.sv
+  tulip_ip_repo/tiny_fir_v1/tiny_fir.sv
+  tulip_ip_repo/tulip_dsp_v01/tulip_dsp.sv
+  tulip_ip_repo/tulip_dsp_v01/upsample_8x_tiny_fir.sv
+  tulip_ip_repo/vibrato_v01/vibrato.sv
+  tulip_ip_repo/wm8960_i2c_v1_0/wm8960_i2c.sv
+  tulip_ip_repo/tulip_dsp_v01/zero_insert.sv
+  tulip_ip_repo/cic_filters_v1/comb.vhd
+  tulip_ip_repo/cic_filters_v1/integrator.vhd
+  tulip_ip_repo/cic_filters_v1/cic_single_rate.vhd
+  tulip_ip_repo/sqrt/sqrt.vhd
+  tulip_ip_repo/tulip_dsp_v01/avg_amplitude.vhd
+  tulip_ip_repo/kr260_tulip_top_0_0_1/axil_reg_file_v2/axil_reg_file.vhd
+  tulip_ip_repo/cic_filters_v1/cic_single_rate_cascade.vhd
+  tulip_ip_repo/tulip_dsp_v01/dc_blocker_cic.vhd
+  tulip_ip_repo/pitch_shifter_v01/dds_linear.vhd
+  tulip_ip_repo/iir_filt_v2/iir_filt.vhd
+  tulip_ip_repo/tulip_dsp_v01/gain_mirror.vhd
+  tulip_ip_repo/i2s_v1/parallel_to_i2s.vhd
+  tulip_ip_repo/pitch_shifter_v02/osc_bank.vhd
+  tulip_ip_repo/pitch_shifter_v02/stft.vhd
+  tulip_ip_repo/pitch_shifter_v02/pitch_shift_osc.vhd
+  tulip_ip_repo/iir_filt_v2/reprogrammable_iir_filt.vhd
+  tulip_ip_repo/tremelo/tremelo.vhd
+  tulip_ip_repo/iir_filt_v2/wawa_iir.vhd
+  tulip_ip_repo/kr260_tulip_top_0_0_1/kr260_tulip_top_0_0_1.vhd
+}
+
+# In the working project's sources_1 but not in its synthesis compile order
+# (unused). Added if present so the project matches; skipped with a warning
+# if missing. pitch_shifter_v02/abs_val.vhd is left out: it is MISSING in the
+# working project too, and nothing uses it.
+set rtl_optional {
+  tulip_ip_repo/pitch_shifter_v02/spiral_fft/no_brams/4096/fft4096_8.v
+  tulip_ip_repo/sqrt/faster_sqrt.vhd
+  tulip_ip_repo/iir_filt_v2/eq_iir.vhd
+  tulip_ip_repo/axi_stream_sniffer/axil_reg_file_v3/axis_sniffer_reg_file.vhd
+  tulip_ip_repo/axi_stream_sniffer/axi_stream_sniffer.vhd
+  tulip_ip_repo/floating_point_alu_v4/floating_point_add_valid_only.vhd
+  tulip_ip_repo/floating_point_alu_v4/floating_point_mult_valid_only.vhd
+  tulip_ip_repo/i2s_v1/i2s_to_parallel.vhd
+  tulip_ip_repo/polynomial_estimator_v01/polynomial_estimator.sv
+}
+
+set sim_files {
+  testbenches/kr260_tulip/tb_kr260_tulip.vhd
+  testbenches/kr260_tulip/axis_fileio.vhd
+  testbenches/kr260_tulip/axi_lite_driver_pkg.vhd
+}
+
+# rtl_entries: {file library extra_args} triples, absolute paths
+if {$hdl_list ne ""} {
+  set rtl_entries [read_hdl_list $hdl_list $hdl_root]
+  puts "INFO: [llength $rtl_entries] sources read from $hdl_list"
+} else {
+  set rtl_entries {}
+  foreach f $rtl_files { lappend rtl_entries [list [file normalize [file join $hdl_root $f]] "" {}] }
+}
+
+# Check everything exists before creating anything
+set missing {}
+foreach e $rtl_entries { if {![file isfile [lindex $e 0]]} { lappend missing [lindex $e 0] } }
+foreach f [concat $xdc_files [list $bd_tcl]] { if {![file isfile $f]} { lappend missing $f } }
+if {[llength $missing]} {
+  error "Missing files:\n  [join $missing "\n  "]"
+}
+
+################################################################################
+# Project
+################################################################################
+
+#create_project $proj_name [file join $proj_dir $proj_name] -part $part
+create_project $proj_name $proj_dir -part $part
+set_property target_language    Verilog [current_project]
+set_property simulator_language Mixed   [current_project]
+set_property enable_vhdl_2008   1       [current_project]
+
+# RTL (.sv files are detected as SystemVerilog, .vhd as VHDL)
+set abs_rtl {}
+set in_list [dict create]
+foreach e $rtl_entries {
+  lappend abs_rtl [lindex $e 0]
+  dict set in_list [lindex $e 0] 1
+}
+foreach f $rtl_optional {
+  set p [file normalize [file join $hdl_root $f]]
+  if {[dict exists $in_list $p]} continue  ;# already in the HDL list
+  if {[file isfile $p]} { lappend abs_rtl $p } else { puts "WARNING: optional source not found, skipped: $p" }
+}
+add_files -norecurse -fileset sources_1 $abs_rtl
+
+# Libraries from the HDL list (first arg on each line)
+foreach e $rtl_entries {
+  lassign $e f lib extra
+  if {$lib eq ""} continue
+  set obj [get_files -quiet -of_objects [get_filesets sources_1] [list $f]]
+  if {$obj eq ""} {
+    puts "WARNING: could not find $f in sources_1 to set library $lib"
+  } else {
+    set_property LIBRARY $lib $obj
+  }
+}
+
+# Simulation-only packages (skipped with a warning if missing)
+set abs_sim {}
+foreach f $sim_files {
+  set p [file join $hdl_root $f]
+  if {[file isfile $p]} { lappend abs_sim $p } else { puts "WARNING: sim file not found, skipped: $p" }
+}
+if {[llength $abs_sim]} {
+  add_files -norecurse -fileset sim_1 $abs_sim
+  set_property top tb_kr260_tulip [get_filesets sim_1]
+}
+
+# Constraints, in the order given with --xdc
+foreach x $xdc_files { puts "INFO: constraints $x" }
+add_files -norecurse -fileset constrs_1 $xdc_files
+
+update_compile_order -fileset sources_1
+
+################################################################################
+# Block design + wrapper
+################################################################################
+
+# Source the block design script, then work out which .bd it created
+set bds_before [get_files -quiet *.bd]
+puts "INFO: recreating block design from $bd_tcl"
+# The sourced script shares this scope; keep our settings safe from it
+set _saved [dict create]
+foreach v {bd_tcl bd_name bds_before proj_name proj_dir} { dict set _saved $v [set $v] }
+source $bd_tcl
+dict for {v val} $_saved { set $v $val }
+set new_bds {}
+foreach f [get_files -quiet *.bd] {
+  if {[lsearch -exact $bds_before $f] < 0} { lappend new_bds $f }
+}
+
+if {$bd_name ne ""} {
+  set bd_file [get_files -quiet $bd_name.bd]
+  if {$bd_file eq ""} {
+    error "--bd_name $bd_name: no $bd_name.bd in the project after sourcing $bd_tcl"
+  }
+} elseif {[llength $new_bds] == 1} {
+  set bd_file [lindex $new_bds 0]
+} elseif {[llength $new_bds] == 0} {
+  error "$bd_tcl did not create a block design (.bd file)"
+} else {
+  error "$bd_tcl created [llength $new_bds] block designs:\n  [join $new_bds "\n  "]\nPick one with --bd_name"
+}
+puts "INFO: using block design $bd_file"
+
+# Generate outputs for every block design the script made; wrap the chosen one
+foreach f [expr {[llength $new_bds] ? $new_bds : [list $bd_file]}] {
+  generate_target all [get_files $f]
+}
+set wrapper [make_wrapper -files [get_files $bd_file] -top]
+add_files -norecurse -fileset sources_1 $wrapper
+set top_name [file rootname [file tail $wrapper]]
+set_property top $top_name [get_filesets sources_1]
+puts "INFO: top set to $top_name"
+update_compile_order -fileset sources_1
+
+# Also write a .bin bitstream (as the old project did) for loading from Linux
+set_property STEPS.WRITE_BITSTREAM.ARGS.BIN_FILE true [get_runs impl_1]
+
+puts "INFO: project '$proj_name' created in $proj_dir"
+puts "INFO: next: launch_runs impl_1 -to_step write_bitstream -jobs 4"

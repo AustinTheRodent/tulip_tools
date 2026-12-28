@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Read a .f file list (following -f includes) and compile the sources and their args.
+
+Line formats understood:
+    <source file> [arg ...]       one source, with any number of args
+    -f <list.f> [arg ...]         include another list (path relative to the working directory)
+    -F <list.f> [arg ...]         include another list (path relative to the including .f)
+    # comment   or   // comment   ignored, also at the end of a line
+
+Args on a -f/-F line are passed down to every source in that list (and in the
+lists it includes), ahead of the source's own args:
+    top.f:    -f dsp_files.f arg0
+    dsp.f:    dsp.sv arg1 arg2        ->  dsp.sv  args = [arg0, arg1, arg2]
+Environment variables (${VAR} or $VAR) are expanded in paths and args. Any
+other line starting with - or + (e.g. +incdir+..., -sv) is kept in "options"
+and reported, not interpreted.
+
+Usage:
+    python read_flist.py top_files.f                 # "file arg ..." in compile order
+    python read_flist.py top_files.f --group         # grouped by args
+    python read_flist.py top_files.f --json -o out.json
+    python read_flist.py top_files.f --check         # also report files that don't exist
+    python read_flist.py top_files.f --default-args xil_defaultlib
+    python read_flist.py top_files.f -D TULIP=/path/to/tulip -D OTHER=/x
+
+From other code:
+    from read_flist import read_flist
+    result = read_flist("top_files.f", defines={"TULIP": "/path/to/tulip"})
+    for src in result["sources"]:
+        print(src["file"], src["args"])
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from collections import OrderedDict
+
+COMMENT_RE = re.compile(r"\s*(#|//).*$")
+VAR_RE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
+
+
+def expand(text, where, warnings, env):
+  """Expand ${VAR} / $VAR from env; leave unknown ones as-is and warn."""
+  def sub(m):
+    name = m.group(1) or m.group(2)
+    if name in env:
+      return env[name]
+    warnings.append(f"{where}: unresolved environment variable {name} in '{text}'")
+    return m.group(0)
+  return VAR_RE.sub(sub, text)
+
+
+def parse_defines(defines):
+  """Turn ["NAME=VALUE", ...] into a dict."""
+  env = {}
+  for d in defines or []:
+    name, sep, value = d.partition("=")
+    if not sep or not re.fullmatch(r"\w+", name):
+      raise ValueError(f"bad -D value '{d}', expected NAME=VALUE")
+    env[name] = value
+  return env
+
+
+def group_key(args):
+  return " ".join(args) if args else "(no args)"
+
+
+def read_flist(top, default_args=None, defines=None):
+  """Return {"sources": [{"file", "args", "from"}], "groups": {"args": [files]},
+             "lists": [every .f read], "options": [...], "warnings": [...]}.
+
+  defines: {name: value} that override (or add to) the real environment.
+  default_args: list used for a source that ends up with no args at all.
+
+  Sources are in compile order; a file listed more than once is kept at its
+  first position (a later listing with different args is warned about).
+  """
+  env = dict(os.environ)
+  env.update(defines or {})
+  default_args = list(default_args or [])
+
+  sources = OrderedDict()  # file -> {"file", "args", "from"}
+  lists, options, warnings = [], [], []
+
+  def visit(flist, stack, inherited):
+    real = os.path.realpath(flist)
+    if real in stack:
+      warnings.append(f"include loop: {' -> '.join(stack + [real])}")
+      return
+    if real in lists:
+      # Already read through another -f; its sources keep their first args
+      return
+    try:
+      fh = open(flist, encoding="utf-8", errors="replace")
+    except OSError as e:
+      warnings.append(f"cannot open {flist}: {e.strerror}")
+      return
+    lists.append(real)
+    base = os.path.dirname(real)
+
+    with fh:
+      tokens_lines = []
+      for lineno, raw in enumerate(fh, 1):
+        line = COMMENT_RE.sub("", raw).strip()
+        if line:
+          tokens_lines.append((lineno, line.split()))
+
+    for lineno, toks in tokens_lines:
+      where = f"{flist}:{lineno}"
+      head = toks[0]
+
+      if head in ("-f", "-F"):
+        if len(toks) < 2:
+          warnings.append(f"{where}: {head} with no file")
+          continue
+        path = expand(toks[1], where, warnings, env)
+        if head == "-F" and not os.path.isabs(path):
+          path = os.path.join(base, path)
+        line_args = [expand(a, where, warnings, env) for a in toks[2:]]
+        visit(path, stack + [real], inherited + line_args)
+        continue
+
+      if head.startswith(("-", "+")):
+        options.append({"option": " ".join(toks), "from": where})
+        continue
+
+      path = expand(head, where, warnings, env)
+      args = inherited + [expand(a, where, warnings, env) for a in toks[1:]]
+      if not args:
+        args = list(default_args)
+
+      if path in sources:
+        if sources[path]["args"] != args:
+          warnings.append(f"{where}: {path} already listed with args "
+                          f"[{group_key(sources[path]['args'])}] (from {sources[path]['from']}), "
+                          f"ignoring args [{group_key(args)}]")
+        continue
+      sources[path] = {"file": path, "args": args, "from": where}
+
+  visit(top, [], [])
+
+  groups = OrderedDict()
+  for src in sources.values():
+    groups.setdefault(group_key(src["args"]), []).append(src["file"])
+
+  return {"sources": list(sources.values()), "groups": groups,
+          "lists": lists, "options": options, "warnings": warnings}
+
+
+def main():
+  ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+  ap.add_argument("flist", help="top-level .f file")
+  ap.add_argument("--group", action="store_true", help="group output by args")
+  ap.add_argument("--json", action="store_true", help="write everything as JSON")
+  ap.add_argument("--check", action="store_true", help="warn about source files that don't exist")
+  ap.add_argument("--default-args", nargs="+", default=None, metavar="ARG",
+                  help="args for sources that end up with none")
+  ap.add_argument("-D", "--define", action="append", metavar="NAME=VALUE",
+                  help="set an environment variable for expansion (repeatable; "
+                       "overrides the real environment)")
+  ap.add_argument("-o", "--output", help="write to this file instead of stdout")
+  args = ap.parse_args()
+
+  try:
+    defines = parse_defines(args.define)
+  except ValueError as e:
+    ap.error(str(e))
+
+  result = read_flist(args.flist, args.default_args, defines)
+
+  if args.check:
+    for src in result["sources"]:
+      if not os.path.exists(src["file"]):
+        result["warnings"].append(f"{src['from']}: file not found: {src['file']}")
+
+  if args.json:
+    text = json.dumps(result, indent=2)
+  elif args.group:
+    parts = []
+    for key, files in result["groups"].items():
+      parts.append(f"[{key}]")
+      parts.extend(f"  {f}" for f in files)
+    text = "\n".join(parts)
+  else:
+    text = "\n".join(" ".join([s["file"]] + s["args"]) for s in result["sources"])
+
+  if args.output:
+    with open(args.output, "w", encoding="utf-8") as out:
+      out.write(text + "\n")
+  else:
+    print(text)
+
+  for w in result["warnings"]:
+    print(f"warning: {w}", file=sys.stderr)
+  if result["options"] and not args.json:
+    print(f"note: {len(result['options'])} option line(s) not interpreted "
+          f"(use --json to see them)", file=sys.stderr)
+
+  print(f"{len(result['sources'])} sources, {len(result['groups'])} arg group(s), "
+        f"{len(result['lists'])} list file(s)", file=sys.stderr)
+
+
+if __name__ == "__main__":
+  main()
