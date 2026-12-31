@@ -1,0 +1,13 @@
+[Unit]
+Description=USB network adapter on the Type-C port
+Requires=sys-kernel-config.mount
+After=sys-kernel-config.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/dab-usb-network.sh start
+ExecStop=/usr/libexec/dab-usb-network.sh stop
+
+[Install]
+WantedBy=multi-user.target

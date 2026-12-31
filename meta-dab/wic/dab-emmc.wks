@@ -1,0 +1,12 @@
+# Disk image for the eMMC on the dab K26 carrier.
+# Same layout as AMD's edf-disk-single-rootfs.wks. The difference: it uses
+# "--ondisk mmcblk0" and leaves out "--use-label", so /etc/fstab mounts /boot and
+# /boot/efi from the eMMC by device name instead of by partition name. A card
+# or USB drive with a partition called "boot" or "esp" can't take their place.
+
+part  /boot/efi  --ondisk mmcblk0                                            --fixed-size=512M  --align 16 --fstype=vfat  --label esp
+part  /boot      --ondisk mmcblk0  --source rootfs  --change-directory=boot  --fixed-size=512M  --align 4  --fstype=ext4  --label boot     --active
+part  /          --ondisk mmcblk0  --source rootfs  --exclude-path=boot/     --fixed-size=6G    --align 4  --fstype=ext4  --label root
+part  storage    --ondisk mmcblk0                                            --fixed-size=1G    --align 4  --fstype=vfat  --label storage
+
+bootloader --ptable msdos

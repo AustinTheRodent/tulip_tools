@@ -1,0 +1,17 @@
+# The board is always 192.168.7.2 on the USB link, and gives the PC 192.168.7.1
+[Match]
+MACAddress=02:da:b0:00:00:02
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address=192.168.7.2/24
+DHCPServer=yes
+
+[DHCPServer]
+PoolOffset=1
+PoolSize=1
+EmitDNS=no
+EmitNTP=no
+EmitRouter=no
