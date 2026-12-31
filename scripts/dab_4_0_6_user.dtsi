@@ -1,0 +1,25 @@
+/*
+ * Board overrides for the dab_4_0_6 K26 carrier.
+ * Passed to sdtgen with -user_dts, so it is included last in system-top.dts.
+ */
+
+/* USB0: Type-C port, device only, USB 2.0 */
+&usb0 {
+	/*
+	 * zynqmp.dtsi resets the USB0 PHY through boot mode pin MODE1 (ZCU102
+	 * style). On this board the PHY reset is power-on only and MODE1 is just a
+	 * boot jumper, so don't let Linux drive it.
+	 */
+	/delete-property/ reset-gpios;
+};
+
+&dwc3_0 {
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+};
+
+/* USB1: USB-A port and the SD card bridge (root filesystem), host, USB 2.0 */
+&dwc3_1 {
+	dr_mode = "host";
+	maximum-speed = "high-speed";
+};

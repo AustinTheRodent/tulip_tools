@@ -315,3 +315,68 @@ if {$do_xsa} {
 if {!$do_synth && !$do_xsa} {
   puts "INFO: next: launch_runs impl_1 -to_step write_bitstream -jobs $jobs"
 }
+
+################################################################################
+# Timing report
+################################################################################
+
+# Build a short summary from the "Design Timing Summary" table of a
+# report_timing_summary report: worst/total slack and failing endpoints for
+# setup, hold and pulse width. Values are "NA" when nothing of that kind is timed.
+proc timing_exec_summary {report} {
+  set vals {}
+  set in_table 0
+  foreach line [split $report "\n"] {
+    if {!$in_table} {
+      if {[regexp {^\s*WNS\(ns\)\s+TNS\(ns\).*TPWS\(ns\)} $line]} { set in_table 1 }
+      continue
+    }
+    if {[regexp {^[\s-]*$} $line]} continue
+    set vals [regexp -all -inline {\S+} $line]
+    break
+  }
+  if {[llength $vals] != 12} {
+    return "WARNING: no timing summary (Design Timing Summary table not found in the report)"
+  }
+
+  set sep [string repeat - 66]
+  set rows {}
+  set failed 0
+  set total  0
+  foreach {worst sum fail endpoints} $vals \
+          {name wname sname} {Setup WNS TNS  Hold WHS THS  "Pulse width" WPWS TPWS} {
+    lappend rows [format "%-12s %-5s %9s   %-5s %11s   %8s" $name $wname $worst $sname $sum $fail]
+    if {[string is integer -strict $fail]}      { incr failed $fail }
+    if {[string is integer -strict $endpoints]} { incr total $endpoints }
+  }
+  set verdict [expr {$failed > 0 ? "NOT MET" : ($total > 0 ? "MET" : "UNKNOWN (nothing was timed)")}]
+  return [join [concat \
+    [list $sep "TIMING SUMMARY: $verdict" $sep] \
+    [list [format "%-12s %-15s   %-17s   %8s" "" "Worst (ns)" "Total (ns)" "Failed"]] \
+    $rows \
+    [list $sep "Total failed endpoints: $failed" $sep]] "\n"]
+}
+
+# Print the timing report and save it next to the .xsa, as <xsa name>_timing.rpt
+# (or <proj_dir>/<top>_timing.rpt when no .xsa is written). The short summary
+# is at the top of the file and is printed last. Needs a routed design, so
+# this is skipped unless implementation was run.
+if {$do_impl} {
+  if {$xsa_file ne ""} {
+    set timing_file "[file rootname $xsa_file]_timing.rpt"
+  } else {
+    set timing_file [file join $proj_dir ${top_name}_timing.rpt]
+  }
+  open_run impl_1
+  set timing_report [report_timing_summary -max_paths 10 -return_string]
+  set timing_summary [timing_exec_summary $timing_report]
+  puts $timing_report
+  set fp [open $timing_file w]
+  puts $fp "$timing_summary\n"
+  puts $fp $timing_report
+  close $fp
+  puts $timing_summary
+  puts "INFO: timing report written to $timing_file"
+} else {
+  puts "INFO: no timing report (needs --impl or --bitstream)"
+}
