@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 XSA=$1
 OUT=$HOME/yocto/edf/sdt_dab

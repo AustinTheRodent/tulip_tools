@@ -30,15 +30,14 @@ WHEN
   After every Vivado build that makes a new .xsa.
   - Only logic changed: just run this script.
   - Blocks, addresses, interrupts or clocks changed: first run
-    generate_device_tree.sh and gen-machine-conf (see BUILD_AND_FLASH.md), then
-    copy the new pl-overlay-full/pl.dtsi over dab_pl.dtsi, so the overlay
-    matches the new design. A mismatch can hang the board.
+    generate_device_tree.sh with the new .xsa. It updates dab_pl.dtsi, so the
+    overlay matches the new design. A mismatch can hang the board.
   - PS settings changed: boot.bin also has to be rebuilt and flashed.
 
 HOW
   -x FILE    the .xsa made by generate_xsa.py. It must include the bitstream.
   -d FILE    optional: the generated device tree overlay (pl.dtsi) to start
-             from. Use the one in pl-overlay-full, not the one in sdt_dab.
+             from. The pl.dtsi in sdt_dab is not an overlay and won't work.
              Default:
              $DEFAULT_PL
   -i FILE    optional: text file of blocks to hand to UIO. Each line has a
@@ -56,8 +55,7 @@ HOW
 ADDING AN INTERRUPT
   1. In the block design, connect it to the next xlconcat_irq input. In0 is
      interrupt 89, In1 is 90, In2 is 91, and so on.
-  2. Build a new .xsa, run generate_device_tree.sh and gen-machine-conf, then
-     copy the new pl-overlay-full/pl.dtsi over dab_pl.dtsi.
+  2. Build a new .xsa and run generate_device_tree.sh with it.
   3. Add the block's instance name to the interrupts file. Two copies of the
      same module have different instance names, so each gets its own line.
   Skip step 3 for blocks that have a Linux driver, such as axi_quad_spi_0.
