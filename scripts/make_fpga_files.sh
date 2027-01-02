@@ -7,6 +7,7 @@ SCRIPT_DIR=$(dirname "$(realpath "$0")")
 OUT=$SCRIPT_DIR/outputs/fpga_out
 IRQ_FILE=$(dirname "$SCRIPT_DIR")/dab_uio_interrupts.txt
 DEFAULT_PL=$(dirname "$SCRIPT_DIR")/dab_pl.dtsi
+
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 usage() {
@@ -23,7 +24,7 @@ WHY
   has to be loaded from Linux. The kernel can't use Vivado's .bit directly, and
   the overlay needs the right bitstream name. The script also hands the
   blocks listed in the interrupts file to UIO, so programs can wait for their
-  interrupts. In /sys/class/uio/uioN/name, each one has its HDL module name.
+  interrupts. Programs find each one by its name in /sys/class/uio/uioN/name.
 
 WHEN
   After every Vivado build that makes a new .xsa.
@@ -40,8 +41,9 @@ HOW
              from. Use the one in pl-overlay-full, not the one in sdt_dab.
              Default:
              $DEFAULT_PL
-  -i FILE    optional: text file of blocks to hand to UIO, one HDL module name
-             per line. Anything after a # is ignored. Default:
+  -i FILE    optional: text file of blocks to hand to UIO. Each line has a
+             block's instance name from the block design, then optionally the
+             name programs look for. Anything after a # is ignored. Default:
              $IRQ_FILE
 
   1. Make the files:
@@ -56,8 +58,9 @@ ADDING AN INTERRUPT
      interrupt 89, In1 is 90, In2 is 91, and so on.
   2. Build a new .xsa, run generate_device_tree.sh and gen-machine-conf, then
      copy the new pl-overlay-full/pl.dtsi over dab_pl.dtsi.
-  3. Add the HDL module name to the interrupts file.
-  Skip step 3 for blocks that have a Linux driver, such as axi_quad_spi.
+  3. Add the block's instance name to the interrupts file. Two copies of the
+     same module have different instance names, so each gets its own line.
+  Skip step 3 for blocks that have a Linux driver, such as axi_quad_spi_0.
 
   Needs bootgen (comes with Vivado), dtc and unzip.
   Output goes to $OUT
@@ -89,11 +92,16 @@ done
 [ -f "$IRQ_FILE" ] || die "missing $IRQ_FILE"
 
 # Read the interrupts file: drop comments, blank lines and Windows line endings
-UIO_BLOCKS=()
-while read -r b extra; do
+BLOCKS=()   # instance names
+NAMES=()    # matching UIO names
+while read -r b n extra; do
   [ -n "$b" ] || continue
-  [[ -z "$extra" && "$b" =~ ^[A-Za-z0-9_]+$ ]] || die "bad line in $IRQ_FILE: $b $extra"
-  UIO_BLOCKS+=("$b")
+  n=${n:-$b}
+  [[ -z "$extra" && "$b" =~ ^[A-Za-z0-9_]+$ && "$n" =~ ^[A-Za-z0-9_-]+$ ]] || die "bad line in $IRQ_FILE: $b $n $extra"
+  [[ " ${BLOCKS[*]} " != *" $b "* ]] || die "block $b is in $IRQ_FILE twice"
+  [[ " ${NAMES[*]} " != *" $n "* ]]  || die "name $n is used twice in $IRQ_FILE"
+  BLOCKS+=("$b")
+  NAMES+=("$n")
 done < <(sed -e 's/#.*//' -e 's/\r$//' "$IRQ_FILE"; echo)
 
 if ! command -v bootgen >/dev/null; then
@@ -116,16 +124,24 @@ echo 'all: { [destination_device = pl] dab.bit }' > "$OUT/dab.bif"
 # 2. Overlay: new bitstream name, and the listed blocks handed to UIO
 sed 's|firmware-name = "[^"]*"|firmware-name = "dab.bit.bin"|' "$PL" > "$OUT/dab.dtso"
 grep -q 'firmware-name = "dab.bit.bin"' "$OUT/dab.dtso" || die "firmware-name not found in $PL"
-for b in "${UIO_BLOCKS[@]}"; do
-  node=$(sed -n "/[[:space:]]$b@[0-9a-f]* {/,/};/p" "$OUT/dab.dtso")
-  [ -n "$node" ] || die "block $b not found in $PL"
-  grep -q 'interrupts = ' <<< "$node" || die "block $b has no interrupt in $PL"
-  sed -i "/[[:space:]]$b@[0-9a-f]* {/,/};/ s|compatible = .*;|compatible = \"generic-uio\";\n\t\tlinux,uio-name = \"$b\";|" "$OUT/dab.dtso"
+for i in "${!BLOCKS[@]}"; do
+  b=${BLOCKS[$i]}
+  range="/^[[:space:]]*$b: .*{/,/};/"     # this block's entry in the overlay
+  node=$(sed -n "${range}p" "$OUT/dab.dtso")
+  if [ -z "$node" ]; then
+    echo "Blocks with an interrupt in $PL:" >&2
+    awk '/^[ \t]*[A-Za-z0-9_]+: .*\{/ {n=$1; sub(":","",n)} /^[ \t]*interrupts = / {print "  " n}' "$PL" >&2
+    die "instance $b not found in $PL"
+  fi
+  grep -q 'interrupts = ' <<< "$node" || die "instance $b has no interrupt in $PL"
+  sed -i "$range s|compatible = .*;|compatible = \"generic-uio\";\n\t\tlinux,uio-name = \"${NAMES[$i]}\";|" "$OUT/dab.dtso"
 done
 grep -q 'compatible = "xlnx,fclk"' "$OUT/dab.dtso"      || die "no xlnx,fclk entry to keep pl_clk0 on"
 dtc -q -@ -I dts -O dtb -o "$OUT/dab.dtbo" "$OUT/dab.dtso"
 
 echo
 echo "Overlay made from: $PL"
-echo "UIO blocks: ${UIO_BLOCKS[*]:-none} (from $IRQ_FILE)"
+echo "UIO blocks (from $IRQ_FILE):"
+for i in "${!BLOCKS[@]}"; do echo "  ${BLOCKS[$i]} as ${NAMES[$i]}"; done
+[ ${#BLOCKS[@]} -gt 0 ] || echo "  none"
 ls -l "$OUT/dab.bit.bin" "$OUT/dab.dtbo"

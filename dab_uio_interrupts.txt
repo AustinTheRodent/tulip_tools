@@ -1,8 +1,16 @@
 # FPGA blocks whose interrupts programs wait on through /dev/uioN.
 # Used by make_fpga_files.sh.
 #
-# One HDL module name per line. Programs find the block by this same name in
-# /sys/class/uio/uioN/name. Leave out blocks that have a Linux driver, such as
-# axi_quad_spi. Anything after a # is ignored.
+# One block per line:
+#   <instance name>  [name for programs to look for]
+#
+# The instance name is the block's name in the Vivado block design, which is
+# also the label before the colon in dab_pl.dtsi. Use it to tell two copies of
+# the same module apart.
+# Programs find the block by the second name, in /sys/class/uio/uioN/name.
+# Without a second name, the instance name is used.
+#
+# Leave out blocks that have a Linux driver, such as axi_quad_spi_0. Anything
+# after a # is ignored.
 
-tulip_button_interface    # interrupt 89
+tulip_button_interfa_0   tulip_button_interface    # interrupt 89
