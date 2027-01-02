@@ -3,11 +3,10 @@
 # Run with -h for how, when and why to use it.
 set -e
 
-DEFAULT_PL=$HOME/yocto/edf/build/conf/dts/k26-dab-sdt/pl-overlay-full/pl.dtsi
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 OUT=$SCRIPT_DIR/outputs/fpga_out
-IRQ_FILE=$SCRIPT_DIR/../uio_interrupts.txt
-
+IRQ_FILE=$(dirname "$SCRIPT_DIR")/dab_uio_interrupts.txt
+DEFAULT_PL=$(dirname "$SCRIPT_DIR")/dab_pl.dtsi
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 usage() {
