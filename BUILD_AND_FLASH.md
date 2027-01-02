@@ -25,12 +25,13 @@ If only `boot.bin` changed, step 4 can probably be skipped by writing QSPI over 
 | Block design and pins | `~/tulip/tulip_vivado/recreate_bd.tcl`, `dab_4_0_6_pinout.xdc` |
 | HDL sources | `~/tulip/tulip_ip_repo` |
 | XSA and timing report | `~/tulip/tulip_vivado/output_products/<timestamp>/` |
-| FPGA device tree overlay (saved copy) | `~/tulip/tulip_tools/dab_pl.dtsi` |
+| FPGA device tree overlay (saved copy) | `~/tulip/tulip_tools/dab_device_tree_info/dab_pl.dtsi` |
 | Lopper, used to make the overlay (version in `README.dab`) | `~/tulip/tulip_tools/third_party/lopper` |
-| Blocks handed to UIO | `~/tulip/tulip_tools/dab_uio_interrupts.txt` |
+| Blocks handed to UIO | `~/tulip/tulip_tools/dab_device_tree_info/dab_uio_interrupts.txt` |
 | Files for loading the FPGA | `~/tulip/tulip_tools/scripts/outputs/fpga_out/` |
 | Linux customizations | `~/yocto/edf/sources/meta-dab` |
-| Device tree script and board overrides | `~/tulip/tulip_tools/scripts/generate_device_tree.sh`, `dab_4_0_6_user.dtsi` |
+| Device tree script | `~/tulip/tulip_tools/scripts/generate_device_tree.sh` |
+| Board overrides | `~/tulip/tulip_tools/dab_device_tree_info/dab_4_0_6_user.dtsi` |
 | Generated device tree (deleted and remade on every run) | `~/yocto/edf/sdt_dab` |
 | Build output | `~/yocto/edf/build/tmp/deploy/images/k26-dab-sdt` |
 | Yocto machine name | `k26-dab-sdt` |
@@ -39,7 +40,7 @@ The board starts from QSPI (`boot.bin`: FSBL, PMU firmware, TF-A, device tree, U
 
 ## Starting the container
 
-Only needed for steps 2B and 3. On the PC:
+Only needed for step 3 and the container part of step 2. On the PC:
 
 ```bash
 docker run --rm -it --name edf-build -v ~/yocto/edf:/home/amd-edf/edf \
@@ -85,46 +86,34 @@ This sets up `bitbake` and `gen-machine-conf`, and moves you into `build/`.
 
 Skip this if only the logic inside existing blocks changed.
 
-1. On the PC, turn the `.xsa` into a system device tree:
-
-   ```bash
-   ~/tulip/tulip_tools/scripts/generate_device_tree.sh <path to the new .xsa>
-   ```
-
-2. Make the new overlay, `dab_pl.dtsi`. Use one of these:
-
-   **A. Only the FPGA changed: no container needed.** On the PC:
-
-   ```bash
-   ~/tulip/tulip_tools/scripts/update_pl_overlay.sh
-   ```
-
-   The first time on a new PC, install what it needs:
+1. The first time on a new PC, install what the overlay script needs:
 
    ```bash
    sudo apt install python3-libfdt python3-yaml device-tree-compiler cpp
    ```
 
-   **B. PS settings or board overrides changed, or you are about to do step 3.** In the container, from `build/`:
+2. On the PC, run:
+
+   ```bash
+   ~/tulip/tulip_tools/scripts/generate_device_tree.sh <path to the new .xsa>
+   ```
+
+   This makes the system device tree in `sdt_dab`, then runs `update_pl_overlay.sh` to update the FPGA overlay, `dab_pl.dtsi`. Make sure it ends with "Updated" or "No change" and not an error.
+
+3. Run `git diff` in `tulip_tools` and check that the new blocks, addresses and interrupts are there. Don't edit `dab_pl.dtsi` by hand. An overlay that doesn't match the bitstream can hang the board.
+
+4. If a program waits on a new interrupt, add that block to `dab_uio_interrupts.txt`. Leave out blocks that have a Linux driver.
+
+5. **Only if you are going on to step 3:** in the container, from `build/`, update the Yocto machine:
 
    ```bash
    rm -f output/k26-dab-sdt/.statistics
    gen-machine-conf parse-sdt --hw-description /home/amd-edf/edf/sdt_dab -c conf -g full --machine-name k26-dab-sdt
    ```
 
-   Deleting `.statistics` matters: without it, the tool can skip changes that only affect the PL. `-g full` keeps the PL in its own device tree overlay. Then, on the PC:
+   Deleting `.statistics` matters: without it, the tool can skip changes that only affect the PL. `-g full` keeps the PL in its own device tree overlay.
 
-   ```bash
-   cp ~/yocto/edf/build/conf/dts/k26-dab-sdt/pl-overlay-full/pl.dtsi ~/tulip/tulip_tools/dab_pl.dtsi
-   ```
-
-   If you have used A since the last image build, do B once before building again.
-
-3. Don't edit `dab_pl.dtsi` by hand or leave an old one in place. An overlay that doesn't match the bitstream can hang the board.
-
-4. Run `git diff` in `tulip_tools` and check that the new blocks, addresses and interrupts are there.
-
-5. If a program waits on a new interrupt, add that block to `dab_uio_interrupts.txt`. Leave out blocks that have a Linux driver.
+   FPGA-only changes skip this. Run it once before your next image build, so Yocto catches up with them.
 
 ## 3. Build Linux and boot.bin
 
