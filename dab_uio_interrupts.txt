@@ -1,0 +1,8 @@
+# FPGA blocks whose interrupts programs wait on through /dev/uioN.
+# Used by make_fpga_files.sh.
+#
+# One HDL module name per line. Programs find the block by this same name in
+# /sys/class/uio/uioN/name. Leave out blocks that have a Linux driver, such as
+# axi_quad_spi. Anything after a # is ignored.
+
+tulip_button_interface    # interrupt 89

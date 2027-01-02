@@ -1,0 +1,130 @@
+#!/bin/bash
+# Build the files that load the FPGA from Linux on the dab K26 carrier.
+# Run with -h for how, when and why to use it.
+set -e
+
+DEFAULT_PL=$HOME/yocto/edf/build/conf/dts/k26-dab-sdt/pl-overlay-full/pl.dtsi
+SCRIPT_DIR=$(dirname "$(realpath "$0")")
+OUT=$SCRIPT_DIR/outputs/fpga_out
+IRQ_FILE=$SCRIPT_DIR/../uio_interrupts.txt
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") -x file.xsa [-d pl.dtsi] [-i interrupts.txt]
+       $(basename "$0") -h
+
+Makes the two files Linux needs to load the FPGA on the dab K26 carrier:
+  dab.bit.bin   the FPGA design, in the format the kernel can load
+  dab.dtbo      the device tree overlay: addresses, interrupts and clocks
+
+WHY
+  boot.bin leaves the bitstream out, so the FPGA is empty after every boot and
+  has to be loaded from Linux. The kernel can't use Vivado's .bit directly, and
+  the overlay needs the right bitstream name. The script also hands the
+  blocks listed in the interrupts file to UIO, so programs can wait for their
+  interrupts. In /sys/class/uio/uioN/name, each one has its HDL module name.
+
+WHEN
+  After every Vivado build that makes a new .xsa.
+  - Only logic changed: just run this script.
+  - Blocks, addresses, interrupts or clocks changed: first run
+    generate_device_tree.sh and gen-machine-conf (see BUILD_AND_FLASH.md), so
+    the overlay matches the new design. A mismatch can hang the board.
+  - PS settings changed: boot.bin also has to be rebuilt and flashed.
+
+HOW
+  -x FILE    the .xsa made by generate_xsa.py. It must include the bitstream.
+  -d FILE    optional: the generated device tree overlay (pl.dtsi) to start
+             from. Use the one in pl-overlay-full, not the one in sdt_dab.
+             Default:
+             $DEFAULT_PL
+  -i FILE    optional: text file of blocks to hand to UIO, one HDL module name
+             per line. Anything after a # is ignored. Default:
+             $IRQ_FILE
+
+  1. Make the files:
+       $(basename "$0") -x file.xsa
+  2. Copy them to the board:
+       scp $OUT/dab.{bit.bin,dtbo} amd-edf@192.168.7.2:
+  3. Load them (repeat after every boot):
+       ssh -t amd-edf@192.168.7.2 'sudo modprobe uio_pdrv_genirq of_id=generic-uio; sudo fpgautil -b dab.bit.bin -o dab.dtbo'
+
+ADDING AN INTERRUPT
+  1. In the block design, connect it to the next xlconcat_irq input. In0 is
+     interrupt 89, In1 is 90, In2 is 91, and so on.
+  2. Build a new .xsa, then run generate_device_tree.sh and gen-machine-conf.
+  3. Add the HDL module name to the interrupts file.
+  Skip step 3 for blocks that have a Linux driver, such as axi_quad_spi.
+
+  Needs bootgen (comes with Vivado), dtc and unzip.
+  Output goes to $OUT
+  Nothing on the board or in the Yocto folders is changed.
+EOF
+}
+
+[ $# -gt 0 ] || { usage >&2; exit 1; }
+
+XSA=
+PL=$DEFAULT_PL
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    -x|-d|-i)  [ -n "$2" ] || die "$1 needs a file name"
+               case "$1" in
+                 -x) XSA=$2 ;;
+                 -d) PL=$2 ;;
+                 -i) IRQ_FILE=$2 ;;
+               esac
+               shift 2 ;;
+    *)         die "unexpected argument $1 (run with -h for help)" ;;
+  esac
+done
+
+[ -n "$XSA" ] || die "give the .xsa with -x (run with -h for help)"
+[ -f "$XSA" ] || die "missing $XSA (run with -h for help)"
+[ -f "$PL" ]  || die "missing $PL"
+[ -f "$IRQ_FILE" ] || die "missing $IRQ_FILE"
+
+# Read the interrupts file: drop comments, blank lines and Windows line endings
+UIO_BLOCKS=()
+while read -r b extra; do
+  [ -n "$b" ] || continue
+  [[ -z "$extra" && "$b" =~ ^[A-Za-z0-9_]+$ ]] || die "bad line in $IRQ_FILE: $b $extra"
+  UIO_BLOCKS+=("$b")
+done < <(sed -e 's/#.*//' -e 's/\r$//' "$IRQ_FILE"; echo)
+
+if ! command -v bootgen >/dev/null; then
+  source /tools/Xilinx/2025.2/Vivado/settings64.sh
+fi
+for t in bootgen dtc unzip; do
+  command -v $t >/dev/null || die "$t not found (for dtc: sudo apt install device-tree-compiler)"
+done
+
+mkdir -p "$OUT"
+rm -f "$OUT"/dab.{bit,bif,bit.bin,dtso,dtbo}
+
+# 1. Bitstream, in the format the kernel needs
+[ "$(unzip -Z1 "$XSA" | grep -c '\.bit$')" = 1 ] || die "expected exactly one .bit in $XSA"
+unzip -p "$XSA" '*.bit' > "$OUT/dab.bit"
+echo 'all: { [destination_device = pl] dab.bit }' > "$OUT/dab.bif"
+(cd "$OUT" && bootgen -image dab.bif -arch zynqmp -process_bitstream bin -w)
+[ -s "$OUT/dab.bit.bin" ] || die "bootgen did not make dab.bit.bin"
+
+# 2. Overlay: new bitstream name, and the listed blocks handed to UIO
+sed 's|firmware-name = "[^"]*"|firmware-name = "dab.bit.bin"|' "$PL" > "$OUT/dab.dtso"
+grep -q 'firmware-name = "dab.bit.bin"' "$OUT/dab.dtso" || die "firmware-name not found in $PL"
+for b in "${UIO_BLOCKS[@]}"; do
+  node=$(sed -n "/[[:space:]]$b@[0-9a-f]* {/,/};/p" "$OUT/dab.dtso")
+  [ -n "$node" ] || die "block $b not found in $PL"
+  grep -q 'interrupts = ' <<< "$node" || die "block $b has no interrupt in $PL"
+  sed -i "/[[:space:]]$b@[0-9a-f]* {/,/};/ s|compatible = .*;|compatible = \"generic-uio\";\n\t\tlinux,uio-name = \"$b\";|" "$OUT/dab.dtso"
+done
+grep -q 'compatible = "xlnx,fclk"' "$OUT/dab.dtso"      || die "no xlnx,fclk entry to keep pl_clk0 on"
+dtc -q -@ -I dts -O dtb -o "$OUT/dab.dtbo" "$OUT/dab.dtso"
+
+echo
+echo "Overlay made from: $PL"
+echo "UIO blocks: ${UIO_BLOCKS[*]:-none} (from $IRQ_FILE)"
+ls -l "$OUT/dab.bit.bin" "$OUT/dab.dtbo"
