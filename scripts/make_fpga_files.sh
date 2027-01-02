@@ -29,8 +29,9 @@ WHEN
   After every Vivado build that makes a new .xsa.
   - Only logic changed: just run this script.
   - Blocks, addresses, interrupts or clocks changed: first run
-    generate_device_tree.sh and gen-machine-conf (see BUILD_AND_FLASH.md), so
-    the overlay matches the new design. A mismatch can hang the board.
+    generate_device_tree.sh and gen-machine-conf (see BUILD_AND_FLASH.md), then
+    copy the new pl-overlay-full/pl.dtsi over dab_pl.dtsi, so the overlay
+    matches the new design. A mismatch can hang the board.
   - PS settings changed: boot.bin also has to be rebuilt and flashed.
 
 HOW
@@ -53,7 +54,8 @@ HOW
 ADDING AN INTERRUPT
   1. In the block design, connect it to the next xlconcat_irq input. In0 is
      interrupt 89, In1 is 90, In2 is 91, and so on.
-  2. Build a new .xsa, then run generate_device_tree.sh and gen-machine-conf.
+  2. Build a new .xsa, run generate_device_tree.sh and gen-machine-conf, then
+     copy the new pl-overlay-full/pl.dtsi over dab_pl.dtsi.
   3. Add the HDL module name to the interrupts file.
   Skip step 3 for blocks that have a Linux driver, such as axi_quad_spi.
 
