@@ -5,8 +5,8 @@ set -e
 
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 OUT=$SCRIPT_DIR/outputs/fpga_out
-IRQ_FILE=$(dirname "$SCRIPT_DIR")/dab_uio_interrupts.txt
-DEFAULT_PL=$(dirname "$SCRIPT_DIR")/dab_pl.dtsi
+IRQ_FILE=$(dirname "$SCRIPT_DIR")/dab_device_tree_info/dab_uio_interrupts.txt
+DEFAULT_PL=$(dirname "$SCRIPT_DIR")/dab_device_tree_info/dab_pl.dtsi
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 

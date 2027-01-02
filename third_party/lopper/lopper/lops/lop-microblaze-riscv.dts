@@ -1,0 +1,170 @@
+/*
+ * Copyright (c) 2020 Xilinx Inc. All rights reserved.
+ * Copyright (c) 2023 Advanced Micro Devices, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+/dts-v1/;
+
+/ {
+        compatible = "system-device-tree-v1,lop";
+        lops {
+                lop_1_1 {
+                      compatible = "system-device-tree-v1,lop,select-v1";
+                      select_1;
+                      select_2 = "/cpus_.*/cpu*.*:compatible:.*microblaze_riscv";
+                      select_3 = ":xlnx,use-muldiv:!0";
+                      lop_1_1_1 {
+                          compatible = "system-device-tree-v1,lop,code-v1";
+                          code = "
+                               for n in tree.__selected__:
+                                   n['xlnx,use-muldiv'].tunes = 'm'
+                          ";
+                      };
+                };
+                lop_2_1 {
+                      compatible = "system-device-tree-v1,lop,select-v1";
+                      select_1;
+                      select_2 = "/cpus_.*/cpu*.*:compatible:.*microblaze_riscv";
+                      select_3 = ":xlnx,use-atomic:!0";
+                      lop_2_1_1 {
+                          compatible = "system-device-tree-v1,lop,code-v1";
+                          code = "
+                              for n in __selected__:
+                                   n['xlnx,use-atomic'].tunes = 'a'
+                          ";
+                      };
+                };
+                lop_3_1 {
+                      compatible = "system-device-tree-v1,lop,select-v1";
+                      select_1;
+                      select_2 = "/cpus_.*/cpu*.*:compatible:.*microblaze_riscv";
+                      select_3 = ":xlnx,use-fpu:!0";
+                      lop_3_1_1 {
+                          compatible = "system-device-tree-v1,lop,code-v1";
+                          code = "
+                               for n in tree.__selected__:
+                                   if n['xlnx,use-fpu'].value[0] > 1:
+                                       n['xlnx,use-fpu'].tunes = 'fd'
+                                   else:
+                                       n['xlnx,use-fpu'].tunes = 'f'
+                          ";
+                      };
+                };
+                lop_4_1 {
+                      compatible = "system-device-tree-v1,lop,select-v1";
+                      select_1;
+                      select_2 = "/cpus_.*/cpu*.*:compatible:.*microblaze_riscv";
+                      select_3 = ":xlnx,use-compression:1";
+                      lop_4_1_1 {
+                          compatible = "system-device-tree-v1,lop,code-v1";
+                          code = "
+                               for n in tree.__selected__:
+                                   n['xlnx,use-compression'].tunes = 'c'
+                          ";
+                      };
+                };
+
+
+               lop_5_1 {
+                      compatible = "system-device-tree-v1,lop,select-v1";
+                      select_1;
+                      select_2 = "/cpus_.*/cpu*.*:compatible:.*microblaze_riscv";
+                      select_3 = ":xlnx,data-size:!0";
+                      lop_5_1_1 {
+                          compatible = "system-device-tree-v1,lop,code-v1";
+                          code = "
+                               from pprint import pprint
+                               for n in tree.__selected__:
+                                   pprint(vars(n['xlnx,data-size']))
+                                   if n['xlnx,data-size'].value[0] == 64:
+                                       n['xlnx,data-size'].tunes = 'rv64i'
+                                   else:
+                                       n['xlnx,data-size'].tunes = 'rv32i'
+                          ";
+                      };
+                };
+
+                lop_output_tunes {
+                      compatible = "system-device-tree-v1,lop,select-v1";
+                      select_1;
+                      select_2 = "/cpus_.*/cpu*.*:compatible:.*microblaze_riscv";
+                      lop_output_code {
+                           compatible = "system-device-tree-v1,lop,code-v1";
+                           code = "
+                               import yaml
+                               import os
+
+                               for n in tree.__selected__:
+                                   proplist= ['xlnx,data-size', 'xlnx,use-muldiv', 'xlnx,use-atomic', 'xlnx,use-fpu', 'xlnx,use-compression']
+
+                                   archflags = []
+                                   bsp_archflags = []
+                                   cflags_data = {}
+
+                                   for property in proplist:
+                                       try:
+                                           archflags.append(n[property].tunes)
+                                           bsp_archflags.append(n[property].tunes)
+                                       except:
+                                           continue
+
+
+                                   if n['xlnx,use-bitman-a'].value[0] == 1 and n['xlnx,use-bitman-b'].value[0] == 1 and n['xlnx,use-bitman-s'].value[0] == 1:
+                                       archflags.append('b')
+                                       archflags.append('_zicsr_zifencei')
+                                       bsp_archflags.append('b')
+                                       bsp_archflags.append('_zicsr_zifencei')
+                                   else:
+                                       archflags.append('_zicsr_zifencei')
+                                       bsp_archflags.append('_zicsr_zifencei')
+
+                                       if n['xlnx,use-bitman-a'].value[0] == 1:
+                                          archflags.append('_zba')
+                                          bsp_archflags.append('_zba')
+
+                                       if n['xlnx,use-bitman-b'].value[0] == 1:
+                                          archflags.append('_zbb')
+                                          bsp_archflags.append('_zbb')
+
+                                       if n['xlnx,use-bitman-s'].value[0] == 1:
+                                          archflags.append('_zbs')
+                                          bsp_archflags.append('_zbs')
+
+
+                                   if n['xlnx,use-bitman-c'].value[0] == 1:
+                                       archflags.append('_zbc')
+                                       bsp_archflags.append('_zbc')
+
+                                   if n['xlnx,use-dcache'].value[0] == 1 or n['xlnx,use-icache'].value[0] == 1:
+                                       archflags.append('_zicbom')
+                                       bsp_archflags.append('_zicbom')
+
+                                   if n['xlnx,data-size'].value[0] == 64:
+                                       archflags.append(' -mabi=lp64') 
+                                   else:
+                                       archflags.append(' -mabi=ilp32') 
+
+                                   if n['xlnx,use-fpu'].value[0] == 1:
+                                       archflags.append('f') 
+                                       bsp_archflags.append('f')
+                                   elif n['xlnx,use-fpu'].value[0] == 2:
+                                       archflags.append('d') 
+                                       bsp_archflags.append('d')
+                                   
+                                   archflags.insert(0, '-march=')
+                                   bsp_archflags.insert(0, '-march=')
+                                   n.tunes = archflags
+
+                                   flags = ''.join(archflags) 
+                                   bsp_linkflags = ''.join(bsp_archflags)
+                                   cflags_data['cflags'] = flags
+                                   cflags_data['linkflags'] = bsp_linkflags
+
+                                   with open(os.path.join(outdir, 'cflags.yaml'), 'w') as fd:
+                                         fd.write(yaml.dump(cflags_data, indent = 4))
+                               ";
+                      };
+                };
+        };
+};

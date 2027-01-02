@@ -1,0 +1,12 @@
+AMD's copy of Lopper, used by scripts/update_pl_overlay.sh.
+
+Source: https://github.com/Xilinx/lopper
+Commit: ca7782e3bb30522d2388db15d62710ff1d65394a
+        (the version AMD's 2025.2 Yocto release uses: SRCREV in
+        lopper_git.bbappend, meta-xilinx branch rel-v2025.2)
+
+Unmodified, except that two folders were left out:
+  lopper/vendor    compiled libfdt for Python 3.5-3.13. Ubuntu's
+                   python3-libfdt package is used instead.
+  lopper/selftest  Lopper's own tests
+License: LICENSE.md

@@ -3,7 +3,7 @@
 XSA=$1
 OUT=$HOME/yocto/edf/sdt_dab
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
-USER_DTS=$SCRIPT_DIR/dab_4_0_6_user.dtsi
+USER_DTS=$SCRIPT_DIR/../dab_device_tree_info/dab_4_0_6_user.dtsi
 
 if [ ! -f "$XSA" ]; then
   echo "Usage: $0 <file.xsa>"
@@ -24,3 +24,5 @@ sdtgen -eval "set_dt_param -xsa $XSA -dir $OUT -board_dts zynqmp-sm-k26-reva -us
 
 ls "$OUT"
 grep -n include "$OUT/system-top.dts"
+
+$SCRIPT_DIR/update_pl_overlay.sh

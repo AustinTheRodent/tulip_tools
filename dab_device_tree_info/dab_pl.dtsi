@@ -1,7 +1,7 @@
 /dts-v1/;
 /plugin/;
 &fpga_full {
-	firmware-name = "2026_12_30_13_00_dab.bit.bin";
+	firmware-name = "2027_01_01_10_56_dab.bit.bin";
 	misc_clk_1: misc_clk_1 {
 		clock-div = <1000>;
 		compatible = "fixed-factor-clock";
